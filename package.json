@@ -1,0 +1,43 @@
+{
+  "name": "@queria-io/api",
+  "version": "0.0.0-semantic-release",
+  "description": "Call Queria's APIs (geocoder, company-resolver) from JavaScript, and fill company and address fields of forms",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/queria-io/queria-api-js.git"
+  },
+  "files": [
+    "dist",
+    "src"
+  ],
+  "type": "module",
+  "sideEffects": [
+    "./dist/autofill/define.js"
+  ],
+  "exports": {
+    "./autofill": {
+      "types": "./dist/autofill/index.d.ts",
+      "default": "./dist/autofill/index.js"
+    },
+    "./autofill/define": {
+      "types": "./dist/autofill/define.d.ts",
+      "default": "./dist/autofill/define.js"
+    }
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "prepack": "pnpm build",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "jsdom": "^26.1.0",
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.0"
+  },
+  "packageManager": "pnpm@10.28.0"
+}
