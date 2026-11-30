@@ -20,7 +20,7 @@ This package is in 0.x. Breaking changes can happen in any release until 1.0.
 </form>
 ```
 
-- `queria-company` suggests companies by name from [company-resolver](https://github.com/queria-io/company-resolver). Choosing one fills the fields of the same form: `queria-company` (the registered name), `queria-corporate-number`, `queria-company-kana`, `queria-address` (the head office), `queria-postal-code` (looked up by the [geocoder](https://github.com/queria-io/geocoder)) and `queria-invoice-number` (the qualified invoice issuer number, while it is registered). Leave out the fields the form does not have.
+- `queria-company` suggests companies by name from [company-resolver](https://github.com/queria-io/company-resolver). Choosing one fills the fields of the same form: `queria-company` (the registered name), `queria-corporate-number`, `queria-company-kana`, `queria-address` (the head office), `queria-postal-code` (the head office's, as the National Tax Agency publishes it) and `queria-invoice-number` (the qualified invoice issuer number, while it is registered). Leave out the fields the form does not have.
 - `queria-address` suggests prefectures, cities, towns and block numbers from the geocoder as the address is typed. Choosing one fills `queria-address` and, from a town on, `queria-postal-code`.
 - Postal codes are written as `102-0094`. Fields are filled as if typed, with `input` and `change` events, so frameworks that listen to input events see the values. Outside a form, the fields of the whole page are filled.
 - The list is `ul.queria-autofill`, with `li[aria-selected=true]` for the option chosen by the arrow keys; style them to match the page.

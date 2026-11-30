@@ -24,6 +24,8 @@ export type FieldName = (typeof FIELDS)[number];
 
 type Company = { corporate_number: string; name: string; furigana?: string | null; prefecture?: string | null; city?: string | null };
 type Reverse = Company & {
+  /** The head office's postal code as the National Tax Agency publishes it (7 digits) */
+  postal_code?: string | null;
   street_number: string | null;
   invoice?: { registration_number: string; status: string } | null;
 };
@@ -50,7 +52,7 @@ export const postalCode = (code: string | null | undefined): string | undefined 
   code ? `${code.slice(0, 3)}-${code.slice(3)}` : undefined;
 
 /**
- * The fields a company fills: everything from its reverse lookup, and the postal code of its address from the geocoder.
+ * The fields a company fills, all from its reverse lookup.
  * A field the company has no value for is emptied, so that it never keeps the value of the company chosen before.
  */
 export const companyFields = async (
@@ -59,20 +61,12 @@ export const companyFields = async (
   signal: AbortSignal,
 ): Promise<Fields> => {
   const r = await getJson<Reverse>(o.fetch, url(o.companyApi, "/v1/reverse", { corporate_number: c.corporate_number }), signal);
-  const address = [r.prefecture, r.city, r.street_number].map((s) => s ?? "").join("").normalize("NFKC");
-  const geo = address
-    ? await getJson<{ results: { codes?: { postal_code: string | null } }[] }>(
-        o.fetch,
-        url(o.geocoderApi, "/v1/forward", { address, include: "codes", limit: 1 }),
-        signal,
-      ).catch(() => null)
-    : null;
   return {
     company: r.name,
     "corporate-number": r.corporate_number,
     "company-kana": r.furigana ?? "",
-    address,
-    "postal-code": postalCode(geo?.results?.[0]?.codes?.postal_code) ?? "",
+    address: [r.prefecture, r.city, r.street_number].map((s) => s ?? "").join("").normalize("NFKC"),
+    "postal-code": postalCode(r.postal_code) ?? "",
     "invoice-number": r.invoice?.status === "registered" ? r.invoice.registration_number : "",
   };
 };

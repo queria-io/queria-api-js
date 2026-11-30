@@ -10,10 +10,10 @@ const ANSWERS: Record<string, unknown> = {
     furigana: "ミホンショウジ",
     prefecture: "愛知県",
     city: "名古屋市",
+    postal_code: "4710001",
     street_number: "見本町１番地",
     invoice: { registration_number: "T1000000000001", status: "registered" },
   },
-  "/v1/forward": { results: [{ codes: { postal_code: "4710001" } }] },
   "/v1/autocomplete?address=": { results: [{ address: "東京都千代田区紀尾井町", level: "machiaza", postal_code: "1020094" }] },
 };
 
@@ -68,10 +68,8 @@ describe("autofill", () => {
     expect(field("address").value).toBe("愛知県名古屋市見本町1番地");
     expect(field("invoice-number").value).toBe("T1000000000001");
     expect(document.querySelector(".queria-autofill")).toBeNull();
-    // Filling the address field does not ask the geocoder for suggestions
-    expect(fakeFetch.mock.calls.filter(([u]) => u.includes("address="))).toEqual([
-      [expect.stringContaining("/v1/forward?address="), expect.anything()],
-    ]);
+    // One lookup fills every field, and filling the address field does not ask the geocoder for suggestions
+    expect(fakeFetch.mock.calls.map(([u]) => new URL(u).pathname)).toEqual(["/v1/autocomplete", "/v1/reverse"]);
   });
 
   it("keeps a field typed in while the company's lookups run, and fills the rest", async () => {
