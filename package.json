@@ -1,11 +1,11 @@
 {
-  "name": "@queria-io/api",
+  "name": "@queria-io/client",
   "version": "0.0.0-semantic-release",
   "description": "Call Queria's APIs (geocoder, company-resolver) from JavaScript, and fill company and address fields of forms",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/queria-io/queria-api-js.git"
+    "url": "git+https://github.com/queria-io/queria-sdk-js.git"
   },
   "files": [
     "dist",

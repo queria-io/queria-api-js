@@ -1,15 +1,15 @@
-# @queria-io/api
+# @queria-io/client
 
-Call [Queria](https://queria.io/)'s APIs from JavaScript in the browser and in Node.
+Call [Queria](https://queria.io/)'s APIs (geocoder, company-resolver) from JavaScript in the browser and in Node. To query and chart Queria's datasets, use [queria](https://github.com/queria-io/queria-js) instead.
 
 This package is in 0.x. Breaking changes can happen in any release until 1.0.
 
 ## Company and address fields of a form
 
-`@queria-io/api/autofill` shows suggestions under the company name and address fields of a form, and fills the other fields when one is chosen. It imports nothing else.
+`@queria-io/client/autofill` shows suggestions under the company name and address fields of a form, and fills the other fields when one is chosen. It imports nothing else.
 
 ```html
-<script type="module" src="https://cdn.jsdelivr.net/npm/@queria-io/api@0.1/dist/autofill/define.js"></script>
+<script type="module" src="https://cdn.jsdelivr.net/npm/@queria-io/client@0.1/dist/autofill/define.js"></script>
 
 <form>
   <input name="company" class="queria-company">
@@ -25,4 +25,4 @@ This package is in 0.x. Breaking changes can happen in any release until 1.0.
 - Postal codes are written as `102-0094`. Fields are filled as if typed, with `input` and `change` events, so frameworks that listen to input events see the values. Outside a form, the fields of the whole page are filled.
 - The list is `ul.queria-autofill`, with `li[aria-selected=true]` for the option chosen by the arrow keys; style them to match the page.
 
-With a bundler, `autofill(root, options)` from `@queria-io/api/autofill` starts it for `root` and returns a function that stops it. `options` sets `limit` (1 to 10, 8 by default), `delay` (milliseconds after the last key, 200 by default), `companyApi` and `geocoderApi`. A page with a Content Security Policy needs `https://company-resolver.queria.io` and `https://geocoder.queria.io` in `connect-src`.
+With a bundler, `autofill(root, options)` from `@queria-io/client/autofill` starts it for `root` and returns a function that stops it. `options` sets `limit` (1 to 10, 8 by default), `delay` (milliseconds after the last key, 200 by default), `companyApi` and `geocoderApi`. A page with a Content Security Policy needs `https://company-resolver.queria.io` and `https://geocoder.queria.io` in `connect-src`.
