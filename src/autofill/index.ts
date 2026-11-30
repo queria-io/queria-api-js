@@ -110,7 +110,7 @@ const send = (el: Element, type: string) => {
   el.dispatchEvent(e);
 };
 
-/** Set a field's value as typing would, so that frameworks that listen to input events (React) see it */
+/** Set a field's value as typing would, so that frameworks that listen to input events see it */
 const setValue = (el: HTMLInputElement | HTMLTextAreaElement, value: string) => {
   const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
   Object.getOwnPropertyDescriptor(proto, "value")?.set?.call(el, value);
@@ -141,6 +141,9 @@ const ensureStyle = (doc: Document) => {
   doc.head.append(style);
 };
 
+/** Shared by every autofill() on the page, so that two of them never give two lists the same id */
+let uid = 0;
+
 type Open = { input: HTMLInputElement; list: HTMLUListElement; items: Suggestion[]; active: number };
 
 /**
@@ -148,7 +151,9 @@ type Open = { input: HTMLInputElement; list: HTMLUListElement; items: Suggestion
  * Returns a function that stops it.
  */
 export const autofill = (root: Document | HTMLElement = document, options: AutofillOptions = {}): (() => void) => {
-  const merged = { ...DEFAULTS, ...options };
+  // An option given as undefined keeps its default
+  const given = Object.fromEntries(Object.entries(options).filter(([, v]) => v !== undefined)) as AutofillOptions;
+  const merged = { ...DEFAULTS, ...given };
   const o: Required<AutofillOptions> = {
     ...merged,
     // The geocoder takes 1 to 10; a larger limit would be refused and show nothing
@@ -159,8 +164,10 @@ export const autofill = (root: Document | HTMLElement = document, options: Autof
   ensureStyle(doc);
   let open: Open | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  /** The suggestion request still waiting */
   let pending: AbortController | null = null;
-  let uid = 0;
+  /** The lookups of the suggestion chosen last */
+  let filling: AbortController | null = null;
   /** The id of each input's list, so that a page's own aria-controls never names our list */
   const ids = new WeakMap<HTMLInputElement, string>();
 
@@ -178,17 +185,24 @@ export const autofill = (root: Document | HTMLElement = document, options: Autof
     const li = open.list.children[i];
     if (li) {
       open.input.setAttribute("aria-activedescendant", li.id);
-      // jsdom has no scrollIntoView
-      li.scrollIntoView?.({ block: "nearest" });
+      // Scroll the list only: scrollIntoView would also scroll the page, and a page scroll closes the list
+      if (li instanceof HTMLElement) {
+        const { list } = open;
+        const top = li.offsetTop;
+        const bottom = top + li.offsetHeight;
+        if (top < list.scrollTop) list.scrollTop = top;
+        else if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight;
+      }
     } else open.input.removeAttribute("aria-activedescendant");
   };
 
   const choose = (input: HTMLInputElement, s: Suggestion) => {
     close();
-    // A suggestion request still waiting would reopen the list and take over `pending`
+    // A suggestion request still waiting would reopen the list
     clearTimeout(timer);
     pending?.abort();
-    const ac = (pending = new AbortController());
+    filling?.abort();
+    const ac = (filling = new AbortController());
     setValue(input, s.label);
     s.fill(ac.signal)
       .then((fields) => !ac.signal.aborted && fillFields(input, fields))
@@ -217,13 +231,14 @@ export const autofill = (root: Document | HTMLElement = document, options: Autof
       list.append(li);
     });
     const r = input.getBoundingClientRect();
-    const view = doc.defaultView;
-    Object.assign(list.style, {
-      left: `${r.left + (view?.scrollX ?? 0)}px`,
-      top: `${r.bottom + (view?.scrollY ?? 0)}px`,
-      minWidth: `${r.width}px`,
-    });
-    doc.body.append(list);
+    // Set here, not only in the style sheet, so the list is placed under the input even where a
+    // Content Security Policy blocks the style element
+    Object.assign(list.style, { position: "absolute", zIndex: "2147483647", left: "0px", top: "0px", minWidth: `${r.width}px` });
+    // Inside a modal dialog or a popover (the top layer), a list outside it would be hidden behind it and not clickable
+    (input.closest("dialog, [popover]") ?? doc.body).append(list);
+    // Move the list by where it landed, whatever element it is positioned against
+    const at = list.getBoundingClientRect();
+    Object.assign(list.style, { left: `${r.left - at.left}px`, top: `${r.bottom - at.top}px` });
     input.setAttribute("aria-controls", list.id);
     input.setAttribute("aria-expanded", "true");
     open = { input, list, items, active: -1 };
@@ -232,6 +247,7 @@ export const autofill = (root: Document | HTMLElement = document, options: Autof
   const ask = (input: HTMLInputElement, kind: Kind) => {
     clearTimeout(timer);
     pending?.abort();
+    filling?.abort();
     const q = input.value.trim();
     if (q === "") return close();
     timer = setTimeout(() => {
@@ -258,7 +274,14 @@ export const autofill = (root: Document | HTMLElement = document, options: Autof
 
   const onKey = (e: KeyboardEvent) => {
     // Keys that pick and confirm an IME conversion (Japanese input) are not for the list
-    if (!open || e.target !== open.input || e.isComposing || e.keyCode === 229) return;
+    if (e.isComposing || e.keyCode === 229) return;
+    // Escape before the list has opened also stops the request that would open it
+    if (!open && e.key === "Escape" && e.target instanceof Element && kindOf(e.target)) {
+      clearTimeout(timer);
+      pending?.abort();
+      return;
+    }
+    if (!open || e.target !== open.input) return;
     const n = open.items.length;
     const chosen = open.items[open.active];
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -289,6 +312,7 @@ export const autofill = (root: Document | HTMLElement = document, options: Autof
     close();
     clearTimeout(timer);
     pending?.abort();
+    filling?.abort();
     root.removeEventListener("input", onInput);
     root.removeEventListener("focusin", onFocus);
     root.removeEventListener("keydown", onKey as EventListener);

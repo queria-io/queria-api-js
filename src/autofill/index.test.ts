@@ -3,17 +3,17 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { autofill, postalCode } from "./index.js";
 
 const ANSWERS: Record<string, unknown> = {
-  "/v1/autocomplete?name=": { candidates: [{ corporate_number: "1180301018771", name: "トヨタ自動車株式会社", prefecture: "愛知県", city: "豊田市" }] },
+  "/v1/autocomplete?name=": { candidates: [{ corporate_number: "1000000000001", name: "見本商事株式会社", prefecture: "愛知県", city: "名古屋市" }] },
   "/v1/reverse": {
-    corporate_number: "1180301018771",
-    name: "トヨタ自動車株式会社",
-    furigana: "トヨタジドウシャ",
+    corporate_number: "1000000000001",
+    name: "見本商事株式会社",
+    furigana: "ミホンショウジ",
     prefecture: "愛知県",
-    city: "豊田市",
-    street_number: "トヨタ町１番地",
-    invoice: { registration_number: "T1180301018771", status: "registered" },
+    city: "名古屋市",
+    street_number: "見本町１番地",
+    invoice: { registration_number: "T1000000000001", status: "registered" },
   },
-  "/v1/forward": { results: [{ codes: { postal_code: "4718571" } }] },
+  "/v1/forward": { results: [{ codes: { postal_code: "4710001" } }] },
   "/v1/autocomplete?address=": { results: [{ address: "東京都千代田区紀尾井町", level: "machiaza", postal_code: "1020094" }] },
 };
 
@@ -56,17 +56,17 @@ const start = () => {
 describe("autofill", () => {
   it("fills the form from the company chosen", async () => {
     start();
-    type(field("company"), "トヨタ");
+    type(field("company"), "見本");
     await vi.waitFor(() => expect(document.querySelectorAll(".queria-autofill li")).toHaveLength(1));
-    expect(document.querySelector(".queria-autofill li")?.textContent).toBe("トヨタ自動車株式会社愛知県豊田市");
+    expect(document.querySelector(".queria-autofill li")?.textContent).toBe("見本商事株式会社愛知県名古屋市");
     key(field("company"), "ArrowDown");
     key(field("company"), "Enter");
-    await vi.waitFor(() => expect(field("postal-code").value).toBe("471-8571"));
-    expect(field("company").value).toBe("トヨタ自動車株式会社");
-    expect(field("corporate-number").value).toBe("1180301018771");
-    expect(field("company-kana").value).toBe("トヨタジドウシャ");
-    expect(field("address").value).toBe("愛知県豊田市トヨタ町1番地");
-    expect(field("invoice-number").value).toBe("T1180301018771");
+    await vi.waitFor(() => expect(field("postal-code").value).toBe("471-0001"));
+    expect(field("company").value).toBe("見本商事株式会社");
+    expect(field("corporate-number").value).toBe("1000000000001");
+    expect(field("company-kana").value).toBe("ミホンショウジ");
+    expect(field("address").value).toBe("愛知県名古屋市見本町1番地");
+    expect(field("invoice-number").value).toBe("T1000000000001");
     expect(document.querySelector(".queria-autofill")).toBeNull();
     // Filling the address field does not ask the geocoder for suggestions
     expect(fakeFetch.mock.calls.filter(([u]) => u.includes("address="))).toEqual([
@@ -85,7 +85,7 @@ describe("autofill", () => {
 
   it("closes the list on Escape and when the field is emptied", async () => {
     start();
-    type(field("company"), "トヨタ");
+    type(field("company"), "見本");
     await vi.waitFor(() => expect(document.querySelector(".queria-autofill")).not.toBeNull());
     key(field("company"), "Escape");
     expect(document.querySelector(".queria-autofill")).toBeNull();
@@ -95,26 +95,44 @@ describe("autofill", () => {
 
   it("does not reopen the list from a request still waiting after Escape or a choice", async () => {
     start();
-    type(field("company"), "トヨタ");
+    type(field("company"), "見本");
     await vi.waitFor(() => expect(document.querySelector(".queria-autofill")).not.toBeNull());
-    type(field("company"), "トヨタ自");
+    type(field("company"), "見本商");
     key(field("company"), "Escape");
     await new Promise((r) => setTimeout(r, 20));
     expect(document.querySelector(".queria-autofill")).toBeNull();
 
-    type(field("company"), "トヨタ");
+    type(field("company"), "見本");
     await vi.waitFor(() => expect(document.querySelector(".queria-autofill")).not.toBeNull());
-    type(field("company"), "トヨタ自");
+    type(field("company"), "見本商");
     key(field("company"), "ArrowDown");
     key(field("company"), "Enter");
-    await vi.waitFor(() => expect(field("postal-code").value).toBe("471-8571"));
+    await vi.waitFor(() => expect(field("postal-code").value).toBe("471-0001"));
     await new Promise((r) => setTimeout(r, 20));
     expect(document.querySelector(".queria-autofill")).toBeNull();
   });
 
+  it("does not open the list after Escape pressed before it opened", async () => {
+    document.body.innerHTML = FORM;
+    stop = autofill(document, { fetch: fakeFetch as unknown as typeof fetch, delay: 10 });
+    type(field("company"), "見本");
+    key(field("company"), "Escape");
+    await new Promise((r) => setTimeout(r, 30));
+    expect(fakeFetch).not.toHaveBeenCalled();
+    expect(document.querySelector(".queria-autofill")).toBeNull();
+  });
+
+  it("keeps the defaults for options given as undefined", async () => {
+    document.body.innerHTML = FORM;
+    stop = autofill(document, { fetch: fakeFetch as unknown as typeof fetch, delay: 0, companyApi: undefined });
+    type(field("company"), "見本");
+    await vi.waitFor(() => expect(fakeFetch).toHaveBeenCalled());
+    expect(fakeFetch.mock.calls[0]?.[0]).toMatch(/^https:\/\/company-resolver\.queria\.io\/v1\/autocomplete\?/);
+  });
+
   it("leaves the keys of an IME conversion to the IME", async () => {
     start();
-    type(field("company"), "トヨタ");
+    type(field("company"), "見本");
     await vi.waitFor(() => expect(document.querySelector(".queria-autofill")).not.toBeNull());
     const ime = (k: string) =>
       field("company").dispatchEvent(new KeyboardEvent("keydown", { key: k, isComposing: true, bubbles: true }));
@@ -126,7 +144,7 @@ describe("autofill", () => {
 
   it("closes the list when the page scrolls, but not when the list does", async () => {
     start();
-    type(field("company"), "トヨタ");
+    type(field("company"), "見本");
     await vi.waitFor(() => expect(document.querySelector(".queria-autofill")).not.toBeNull());
     document.querySelector(".queria-autofill")?.dispatchEvent(new Event("scroll"));
     expect(document.querySelector(".queria-autofill")).not.toBeNull();
