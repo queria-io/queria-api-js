@@ -74,6 +74,40 @@ describe("autofill", () => {
     ]);
   });
 
+  it("keeps a field typed in while the company's lookups run, and fills the rest", async () => {
+    let release = () => {};
+    const slow = vi.fn(async (url: string) => {
+      if (url.includes("/v1/reverse")) await new Promise<void>((r) => (release = r));
+      return fakeFetch(url);
+    });
+    document.body.innerHTML = FORM;
+    stop = autofill(document, { fetch: slow as unknown as typeof fetch, delay: 0 });
+    type(field("company"), "見本");
+    await vi.waitFor(() => expect(document.querySelector(".queria-autofill li")).not.toBeNull());
+    key(field("company"), "ArrowDown");
+    key(field("company"), "Enter");
+    await vi.waitFor(() => expect(slow.mock.calls.some(([u]) => u.includes("/v1/reverse"))).toBe(true));
+    type(field("address"), "手で書いた住所");
+    release();
+    await vi.waitFor(() => expect(field("corporate-number").value).toBe("1000000000001"));
+    expect(field("address").value).toBe("手で書いた住所");
+  });
+
+  it("works on the document of another frame", async () => {
+    const frame = document.createElement("iframe");
+    document.body.append(frame);
+    const doc = frame.contentDocument;
+    if (!doc) throw new Error("no frame document");
+    doc.body.innerHTML = FORM;
+    stop = autofill(doc, { fetch: fakeFetch as unknown as typeof fetch, delay: 0 });
+    const company = doc.querySelector<HTMLInputElement>(".queria-company");
+    if (!company) throw new Error("no field");
+    company.focus();
+    company.value = "見本";
+    company.dispatchEvent(new (doc.defaultView?.Event ?? Event)("input", { bubbles: true }));
+    await vi.waitFor(() => expect(doc.querySelector(".queria-autofill li")).not.toBeNull());
+  });
+
   it("fills the postal code from the address chosen", async () => {
     start();
     type(field("address"), "東京都千代田区紀尾");
@@ -149,6 +183,35 @@ describe("autofill", () => {
     document.querySelector(".queria-autofill")?.dispatchEvent(new Event("scroll"));
     expect(document.querySelector(".queria-autofill")).not.toBeNull();
     document.dispatchEvent(new Event("scroll"));
+    expect(document.querySelector(".queria-autofill")).toBeNull();
+  });
+
+  it("empties the fields the company chosen has no value for", async () => {
+    const reverse = ANSWERS["/v1/reverse"];
+    ANSWERS["/v1/reverse"] = { ...(reverse as object), furigana: null, invoice: null };
+    try {
+      start();
+      field("company-kana").value = "マエノカイシャ";
+      field("invoice-number").value = "T9999999999999";
+      type(field("company"), "見本");
+      await vi.waitFor(() => expect(document.querySelector(".queria-autofill li")).not.toBeNull());
+      key(field("company"), "ArrowDown");
+      key(field("company"), "Enter");
+      await vi.waitFor(() => expect(field("postal-code").value).toBe("471-0001"));
+      expect(field("company-kana").value).toBe("");
+      expect(field("invoice-number").value).toBe("");
+    } finally {
+      ANSWERS["/v1/reverse"] = reverse;
+    }
+  });
+
+  it("keeps Escape on an open list from closing the dialog around it", async () => {
+    start();
+    type(field("company"), "見本");
+    await vi.waitFor(() => expect(document.querySelector(".queria-autofill")).not.toBeNull());
+    const e = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    field("company").dispatchEvent(e);
+    expect(e.defaultPrevented).toBe(true);
     expect(document.querySelector(".queria-autofill")).toBeNull();
   });
 
