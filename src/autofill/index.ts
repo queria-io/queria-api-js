@@ -24,6 +24,8 @@ export type FieldName = (typeof FIELDS)[number];
 
 type Company = { corporate_number: string; name: string; furigana?: string | null; prefecture?: string | null; city?: string | null };
 type Reverse = Company & {
+  /** The head office's postal code as the National Tax Agency publishes it (7 digits) */
+  postal_code?: string | null;
   street_number: string | null;
   invoice?: { registration_number: string; status: string } | null;
 };
@@ -49,32 +51,24 @@ const url = (base: string, path: string, params: Record<string, string | number>
 export const postalCode = (code: string | null | undefined): string | undefined =>
   code ? `${code.slice(0, 3)}-${code.slice(3)}` : undefined;
 
-const defined = (fields: Record<string, string | null | undefined>): Fields =>
-  Object.fromEntries(Object.entries(fields).filter(([, v]) => v != null && v !== "")) as Fields;
-
-/** The fields a company fills: everything from its reverse lookup, and the postal code of its address from the geocoder */
+/**
+ * The fields a company fills, all from its reverse lookup.
+ * A field the company has no value for is emptied, so that it never keeps the value of the company chosen before.
+ */
 export const companyFields = async (
   o: Required<AutofillOptions>,
   c: Company,
   signal: AbortSignal,
 ): Promise<Fields> => {
   const r = await getJson<Reverse>(o.fetch, url(o.companyApi, "/v1/reverse", { corporate_number: c.corporate_number }), signal);
-  const address = [r.prefecture, r.city, r.street_number].map((s) => s ?? "").join("").normalize("NFKC");
-  const geo = address
-    ? await getJson<{ results: { codes?: { postal_code: string | null } }[] }>(
-        o.fetch,
-        url(o.geocoderApi, "/v1/forward", { address, include: "codes", limit: 1 }),
-        signal,
-      ).catch(() => null)
-    : null;
-  return defined({
+  return {
     company: r.name,
     "corporate-number": r.corporate_number,
-    "company-kana": r.furigana,
-    address,
-    "postal-code": postalCode(geo?.results[0]?.codes?.postal_code),
-    "invoice-number": r.invoice?.status === "registered" ? r.invoice.registration_number : undefined,
-  });
+    "company-kana": r.furigana ?? "",
+    address: [r.prefecture, r.city, r.street_number].map((s) => s ?? "").join("").normalize("NFKC"),
+    "postal-code": postalCode(r.postal_code) ?? "",
+    "invoice-number": r.invoice?.status === "registered" ? r.invoice.registration_number : "",
+  };
 };
 
 export const companySuggestions = async (o: Required<AutofillOptions>, q: string, signal: AbortSignal): Promise<Suggestion[]> => {
@@ -91,40 +85,49 @@ export const addressSuggestions = async (o: Required<AutofillOptions>, q: string
   return results.map((p) => ({
     label: p.address,
     detail: "",
-    fill: async () => defined({ address: p.address, "postal-code": postalCode(p.postal_code) }),
+    // A prefecture or a city has no postal code: empty the field rather than keep the one of the address before
+    fill: async () => ({ address: p.address, "postal-code": postalCode(p.postal_code) ?? "" }),
   }));
 };
 
 const SOURCES = { company: companySuggestions, address: addressSuggestions } as const;
 type Kind = keyof typeof SOURCES;
 
-const kindOf = (el: Element): Kind | null =>
-  el instanceof HTMLInputElement ? (el.classList.contains("queria-company") ? "company" : el.classList.contains("queria-address") ? "address" : null) : null;
+// Nodes are told apart by nodeType and localName, not instanceof: a document in another frame
+// (autofill(iframe.contentDocument)) has its own HTMLInputElement and Document classes
+const isNode = (x: unknown): x is Node => typeof x === "object" && x !== null && typeof (x as Node).nodeType === "number";
+const isDocument = (x: Node): x is Document => x.nodeType === 9;
+const isInput = (x: unknown): x is HTMLInputElement => isNode(x) && x.nodeType === 1 && (x as Element).localName === "input";
+
+const kindOf = (el: unknown): Kind | null =>
+  isInput(el) ? (el.classList.contains("queria-company") ? "company" : el.classList.contains("queria-address") ? "address" : null) : null;
 
 /** The input events this module sends, so that filling a field does not ask for suggestions */
 const ours = new WeakSet<Event>();
 
 const send = (el: Element, type: string) => {
-  const e = new Event(type, { bubbles: true });
+  const e = new (el.ownerDocument.defaultView?.Event ?? Event)(type, { bubbles: true });
   ours.add(e);
   el.dispatchEvent(e);
 };
 
 /** Set a field's value as typing would, so that frameworks that listen to input events see it */
 const setValue = (el: HTMLInputElement | HTMLTextAreaElement, value: string) => {
-  const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-  Object.getOwnPropertyDescriptor(proto, "value")?.set?.call(el, value);
+  const view = el.ownerDocument.defaultView;
+  const proto = el.localName === "textarea" ? view?.HTMLTextAreaElement.prototype : view?.HTMLInputElement.prototype;
+  if (proto) Object.getOwnPropertyDescriptor(proto, "value")?.set?.call(el, value);
+  else el.value = value;
   send(el, "input");
   send(el, "change");
 };
 
-/** Put the values in the fields of the same form (or the page, outside a form) */
-export const fillFields = (from: Element, fields: Fields): void => {
+/** Put the values in the fields of the same form (or the page, outside a form), except the fields in `skip` */
+export const fillFields = (from: Element, fields: Fields, skip: ReadonlySet<Element> = new Set()): void => {
   const scope = from.closest("form") ?? from.ownerDocument;
   Object.entries(fields).forEach(([name, value]) =>
     scope
       .querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(`input.queria-${name}, textarea.queria-${name}`)
-      .forEach((el) => setValue(el, value)),
+      .forEach((el) => !skip.has(el) && setValue(el, value)),
   );
 };
 
@@ -133,8 +136,20 @@ const STYLE = `.queria-autofill{position:absolute;z-index:2147483647;margin:0;pa
 .queria-autofill li[aria-selected=true]{background:#eef}
 .queria-autofill small{display:block;color:#666;font-size:12px}`;
 
+/** The documents given the style sheet as a constructed sheet */
+const styled = new WeakSet<Document>();
+
 const ensureStyle = (doc: Document) => {
-  if (doc.getElementById("queria-autofill-style")) return;
+  if (styled.has(doc) || doc.getElementById("queria-autofill-style")) return;
+  const Sheet = doc.defaultView?.CSSStyleSheet;
+  // A constructed sheet is not blocked by a Content Security Policy that forbids style elements
+  if (Sheet && "adoptedStyleSheets" in doc) {
+    const sheet = new Sheet();
+    sheet.replaceSync(STYLE);
+    doc.adoptedStyleSheets = [...doc.adoptedStyleSheets, sheet];
+    styled.add(doc);
+    return;
+  }
   const style = doc.createElement("style");
   style.id = "queria-autofill-style";
   style.textContent = STYLE;
@@ -156,18 +171,20 @@ export const autofill = (root: Document | HTMLElement = document, options: Autof
   const merged = { ...DEFAULTS, ...given };
   const o: Required<AutofillOptions> = {
     ...merged,
-    // The geocoder takes 1 to 10; a larger limit would be refused and show nothing
-    limit: Math.min(10, Math.max(1, Math.floor(merged.limit) || DEFAULTS.limit)),
+    // 1 to 10, as documented; a limit that is not a number keeps the default
+    limit: Number.isNaN(Math.floor(merged.limit)) ? DEFAULTS.limit : Math.min(10, Math.max(1, Math.floor(merged.limit))),
     fetch: options.fetch ?? globalThis.fetch.bind(globalThis),
   };
-  const doc = root instanceof Document ? root : root.ownerDocument;
+  const doc = isDocument(root) ? root : root.ownerDocument;
   ensureStyle(doc);
   let open: Open | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   /** The suggestion request still waiting */
   let pending: AbortController | null = null;
-  /** The lookups of the suggestion chosen last */
-  let filling: AbortController | null = null;
+  /** The lookups of the suggestion chosen last, and the input it was chosen in */
+  let filling: { ac: AbortController; input: HTMLInputElement } | null = null;
+  /** The fields typed in since the last choice: its lookups do not overwrite them */
+  const typed = new Set<Element>();
   /** The id of each input's list, so that a page's own aria-controls never names our list */
   const ids = new WeakMap<HTMLInputElement, string>();
 
@@ -182,17 +199,15 @@ export const autofill = (root: Document | HTMLElement = document, options: Autof
     if (!open) return;
     open.active = i;
     [...open.list.children].forEach((li, j) => li.setAttribute("aria-selected", String(j === i)));
-    const li = open.list.children[i];
+    const li = open.list.querySelectorAll("li")[i];
     if (li) {
       open.input.setAttribute("aria-activedescendant", li.id);
       // Scroll the list only: scrollIntoView would also scroll the page, and a page scroll closes the list
-      if (li instanceof HTMLElement) {
-        const { list } = open;
-        const top = li.offsetTop;
-        const bottom = top + li.offsetHeight;
-        if (top < list.scrollTop) list.scrollTop = top;
-        else if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight;
-      }
+      const { list } = open;
+      const top = li.offsetTop;
+      const bottom = top + li.offsetHeight;
+      if (top < list.scrollTop) list.scrollTop = top;
+      else if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight;
     } else open.input.removeAttribute("aria-activedescendant");
   };
 
@@ -201,11 +216,13 @@ export const autofill = (root: Document | HTMLElement = document, options: Autof
     // A suggestion request still waiting would reopen the list
     clearTimeout(timer);
     pending?.abort();
-    filling?.abort();
-    const ac = (filling = new AbortController());
+    filling?.ac.abort();
+    const ac = new AbortController();
+    filling = { ac, input };
+    typed.clear();
     setValue(input, s.label);
     s.fill(ac.signal)
-      .then((fields) => !ac.signal.aborted && fillFields(input, fields))
+      .then((fields) => !ac.signal.aborted && fillFields(input, fields, typed))
       .catch(() => undefined);
   };
 
@@ -233,12 +250,24 @@ export const autofill = (root: Document | HTMLElement = document, options: Autof
     const r = input.getBoundingClientRect();
     // Set here, not only in the style sheet, so the list is placed under the input even where a
     // Content Security Policy blocks the style element
-    Object.assign(list.style, { position: "absolute", zIndex: "2147483647", left: "0px", top: "0px", minWidth: `${r.width}px` });
+    Object.assign(list.style, { position: "absolute", zIndex: "2147483647", boxSizing: "border-box", left: "0px", top: "0px", minWidth: `${r.width}px` });
     // Inside a modal dialog or a popover (the top layer), a list outside it would be hidden behind it and not clickable
     (input.closest("dialog, [popover]") ?? doc.body).append(list);
+    // Keep the list inside the window, or inside the dialog or popover it is in (which would clip it and scroll):
+    // below the input when it fits there, else on the side with more room, no taller than that room
+    const box = input.closest("dialog, [popover]")?.getBoundingClientRect();
+    const view = doc.defaultView;
+    const top = Math.max(box?.top ?? 0, 0);
+    const bottom = Math.min(box?.bottom ?? Infinity, view?.innerHeight ?? Infinity);
+    const below = bottom - r.bottom;
+    const above = r.top - top;
+    const height = list.getBoundingClientRect().height;
+    const up = height > below && above > below;
+    list.style.maxHeight = `${Math.max(0, Math.min(320, (up ? above : below) - 8))}px`;
     // Move the list by where it landed, whatever element it is positioned against
     const at = list.getBoundingClientRect();
-    Object.assign(list.style, { left: `${r.left - at.left}px`, top: `${r.bottom - at.top}px` });
+    const y = up ? r.top - list.getBoundingClientRect().height : r.bottom;
+    Object.assign(list.style, { left: `${r.left - at.left}px`, top: `${y - at.top}px` });
     input.setAttribute("aria-controls", list.id);
     input.setAttribute("aria-expanded", "true");
     open = { input, list, items, active: -1 };
@@ -247,7 +276,9 @@ export const autofill = (root: Document | HTMLElement = document, options: Autof
   const ask = (input: HTMLInputElement, kind: Kind) => {
     clearTimeout(timer);
     pending?.abort();
-    filling?.abort();
+    // Typing again in the field a suggestion was chosen in drops that choice's lookups;
+    // typing in another field keeps them, and they leave that field as typed
+    if (filling?.input === input) filling.ac.abort();
     const q = input.value.trim();
     if (q === "") return close();
     timer = setTimeout(() => {
@@ -259,12 +290,14 @@ export const autofill = (root: Document | HTMLElement = document, options: Autof
   };
 
   const onInput = (e: Event) => {
-    const kind = !ours.has(e) && e.target instanceof Element ? kindOf(e.target) : null;
-    if (kind && e.target instanceof HTMLInputElement) ask(e.target, kind);
+    if (ours.has(e)) return;
+    if (isNode(e.target) && e.target.nodeType === 1) typed.add(e.target as Element);
+    const kind = kindOf(e.target);
+    if (kind && isInput(e.target)) ask(e.target, kind);
   };
 
   const onFocus = (e: Event) => {
-    if (!(e.target instanceof HTMLInputElement) || !kindOf(e.target)) return;
+    if (!isInput(e.target) || !kindOf(e.target)) return;
     const input = e.target;
     input.setAttribute("role", "combobox");
     input.setAttribute("aria-autocomplete", "list");
@@ -276,7 +309,7 @@ export const autofill = (root: Document | HTMLElement = document, options: Autof
     // Keys that pick and confirm an IME conversion (Japanese input) are not for the list
     if (e.isComposing || e.keyCode === 229) return;
     // Escape before the list has opened also stops the request that would open it
-    if (!open && e.key === "Escape" && e.target instanceof Element && kindOf(e.target)) {
+    if (!open && e.key === "Escape" && kindOf(e.target)) {
       clearTimeout(timer);
       pending?.abort();
       return;
@@ -291,6 +324,8 @@ export const autofill = (root: Document | HTMLElement = document, options: Autof
       e.preventDefault();
       choose(open.input, chosen);
     } else if (e.key === "Escape") {
+      // Escape closes only the list, not the modal dialog the input is in
+      e.preventDefault();
       clearTimeout(timer);
       pending?.abort();
       close();
@@ -299,7 +334,9 @@ export const autofill = (root: Document | HTMLElement = document, options: Autof
 
   const onBlur = (e: Event) => e.target === open?.input && close();
   // The list is placed under the input once, so close it when anything else scrolls or the window is resized
-  const onMove = (e: Event) => open && !(e.target instanceof Node && open.list.contains(e.target)) && close();
+  // (an input scrolls its own text while it is typed in, which moves nothing)
+  const onMove = (e: Event) =>
+    open && e.target !== open.input && !(isNode(e.target) && open.list.contains(e.target)) && close();
   const view = doc.defaultView;
 
   root.addEventListener("input", onInput);
@@ -312,7 +349,7 @@ export const autofill = (root: Document | HTMLElement = document, options: Autof
     close();
     clearTimeout(timer);
     pending?.abort();
-    filling?.abort();
+    filling?.ac.abort();
     root.removeEventListener("input", onInput);
     root.removeEventListener("focusin", onFocus);
     root.removeEventListener("keydown", onKey as EventListener);
