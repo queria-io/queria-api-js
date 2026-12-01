@@ -54,6 +54,14 @@ const start = () => {
 };
 
 describe("autofill", () => {
+  it("sends the API key with every call", async () => {
+    document.body.innerHTML = FORM;
+    stop = autofill(document, { fetch: fakeFetch as unknown as typeof fetch, delay: 0, key: "qa_test" });
+    type(field("address"), "東京都");
+    await vi.waitFor(() => expect(fakeFetch).toHaveBeenCalled());
+    expect(String(fakeFetch.mock.calls[0]?.[0])).toContain("key=qa_test");
+  });
+
   it("fills the form from the company chosen", async () => {
     start();
     type(field("company"), "見本");

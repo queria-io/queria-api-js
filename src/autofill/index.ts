@@ -3,6 +3,8 @@
 // This module imports nothing, so a page that loads it from a CDN loads nothing else.
 
 export type AutofillOptions = {
+  /** Queria API key (`qa_`). Register the page's origin on the key at https://queria.io/settings/developer-keys */
+  key?: string;
   /** Base URL of company-resolver */
   companyApi?: string;
   /** Base URL of the geocoder */
@@ -34,6 +36,7 @@ type Place = { address: string; level: string; postal_code: string | null };
 const DEFAULTS = {
   companyApi: "https://company-resolver.queria.io",
   geocoderApi: "https://geocoder.queria.io",
+  key: "",
   limit: 8,
   delay: 200,
 };
@@ -44,8 +47,11 @@ const getJson = async <T>(f: typeof fetch, url: string, signal: AbortSignal): Pr
   return (await res.json()) as T;
 };
 
-const url = (base: string, path: string, params: Record<string, string | number>) =>
-  `${base}${path}?${new URLSearchParams(Object.entries(params).map(([k, v]) => [k, String(v)]))}`;
+const url = (o: Required<AutofillOptions>, base: string, path: string, params: Record<string, string | number>) =>
+  `${base}${path}?${new URLSearchParams([
+    ...Object.entries(params).map(([k, v]) => [k, String(v)]),
+    ...(o.key ? [["key", o.key]] : []),
+  ])}`;
 
 /** 1020094 → 102-0094 */
 export const postalCode = (code: string | null | undefined): string | undefined =>
@@ -60,7 +66,7 @@ export const companyFields = async (
   c: Company,
   signal: AbortSignal,
 ): Promise<Fields> => {
-  const r = await getJson<Reverse>(o.fetch, url(o.companyApi, "/v1/reverse", { corporate_number: c.corporate_number }), signal);
+  const r = await getJson<Reverse>(o.fetch, url(o, o.companyApi, "/v1/reverse", { corporate_number: c.corporate_number }), signal);
   return {
     company: r.name,
     "corporate-number": r.corporate_number,
@@ -72,7 +78,7 @@ export const companyFields = async (
 };
 
 export const companySuggestions = async (o: Required<AutofillOptions>, q: string, signal: AbortSignal): Promise<Suggestion[]> => {
-  const { candidates } = await getJson<{ candidates: Company[] }>(o.fetch, url(o.companyApi, "/v1/autocomplete", { name: q, limit: o.limit }), signal);
+  const { candidates } = await getJson<{ candidates: Company[] }>(o.fetch, url(o, o.companyApi, "/v1/autocomplete", { name: q, limit: o.limit }), signal);
   return candidates.map((c) => ({
     label: c.name,
     detail: [c.prefecture, c.city].map((s) => s ?? "").join(""),
@@ -81,7 +87,7 @@ export const companySuggestions = async (o: Required<AutofillOptions>, q: string
 };
 
 export const addressSuggestions = async (o: Required<AutofillOptions>, q: string, signal: AbortSignal): Promise<Suggestion[]> => {
-  const { results } = await getJson<{ results: Place[] }>(o.fetch, url(o.geocoderApi, "/v1/autocomplete", { address: q, limit: o.limit }), signal);
+  const { results } = await getJson<{ results: Place[] }>(o.fetch, url(o, o.geocoderApi, "/v1/autocomplete", { address: q, limit: o.limit }), signal);
   return results.map((p) => ({
     label: p.address,
     detail: "",
