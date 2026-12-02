@@ -1,6 +1,6 @@
 # @queria-io/client
 
-Call [Queria](https://queria.io/)'s APIs (geocoder, company-resolver) from JavaScript in the browser and in Node. To query and chart Queria's datasets, use [queria](https://github.com/queria-io/queria-js) instead.
+Call [Queria](https://queria.io/)'s APIs (geocoder, company-resolver) from JavaScript in the browser and in Node. To query and chart Queria's datasets, use [@queria-io/viz](https://github.com/queria-io/viz) instead.
 
 This package is in 0.x. Breaking changes can happen in any release until 1.0.
 
